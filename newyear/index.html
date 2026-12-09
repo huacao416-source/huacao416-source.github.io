@@ -20,6 +20,7 @@
   #sheepLayer{position:fixed;inset:0;z-index:2;pointer-events:none;overflow:hidden}
   #stageFront{position:fixed;inset:0;display:block;z-index:3;pointer-events:none}
   #sheepMain,#sheepReflect,.miniSheep{position:absolute;left:0;top:0;overflow:visible;will-change:transform}
+  #sheepMain{z-index:2}
   #sheepReflect{opacity:.15;filter:blur(1.5px) saturate(1.1);
     -webkit-mask-image:linear-gradient(to top,#000 0%,transparent 66%);
     mask-image:linear-gradient(to top,#000 0%,transparent 66%)}
@@ -545,7 +546,7 @@
 <div id="skipHint">点 任 意 处 跳 过 开 场</div>
 
 <nav id="dock" class="ui">
-  <div id="hint">点头摸摸 · 点嘴喂元宝 · 点身子拜年 · 点福袋抛福袋<br>双击小羊有彩蛋 · 点画面放烟花</div>
+  <div id="hint">点头摸摸 · 点嘴喂元宝 · 点身子拜年 · 点福袋抛福袋<br>双击小羊有惊喜 · 点画面放烟花</div>
   <div id="dockRow">
     <button class="btn" id="btnShow"><span id="showLabel">烟花</span></button>
     <button class="btn" id="btnFortune">抽签</button>
@@ -694,7 +695,7 @@
         <button class="btn plain" id="btnEnvelope">写信封</button>
         <button class="btn plain" id="btnNyePreview">跨年预演</button>
       </div>
-      <p class="sheetNote" style="margin-top:16px">小玩法：点头摸摸、点嘴喂元宝、点身子拜年、点福袋抛福袋；双击小羊满屏蹦出迷你小羊和小福，收尾小羊齐升空炸成烟花；点脚下小红包有祝福；点画面放烟花，偶尔是灯笼、元宝、福字造型。音乐和隐藏界面在底部金线栏。</p>
+      <p class="sheetNote" style="margin-top:16px">小玩法：点头摸摸、点嘴喂元宝、点身子拜年、点福袋抛福袋；双击小羊有惊喜（抬头看烟花或随机换装，轮流出现）；「彩蛋」满屏蹦出迷你小羊和小福，收尾小羊齐升空炸成烟花；点脚下小红包有祝福；点画面放烟花，偶尔是灯笼、元宝、福字造型。音乐和隐藏界面在底部金线栏。</p>
     </section>
   </div></div>
 </div>
@@ -775,12 +776,19 @@ var GOLD_SPRITE=sprites[2];
 /* ---------------- 卡通吉祥物小羊（SVG 矢量 · 生命感动效） ---------------- */
 var userRot=0,rotVel=0,dragging=false;
 var sheepHopStart=-1,sheepHopAmp=0;
-/* 可玩动作队列：摸头 / 喂元宝 / 拜年作揖 / 抛福袋，排队播不冲突 */
+/* 可玩动作队列：摸头 / 喂元宝 / 拜年作揖 / 抛福袋 / 双击惊喜，排队播不冲突 */
 var actionQueue=[],currentAction=null,starFlashUntil=0;
 var flyingIngot=null,flyingBag=null,rainItems=[],flashes=[];
-var ACTION_DUR={pat:1700,feed:2100,bow:2300,bag:1900};
+var ACTION_DUR={pat:1700,feed:2100,bow:2300,bag:1900,surpriseFw:3400,surpriseDress:1600};
+var lastSurprise=null; /* 双击惊喜防连出：记住上一次，下一次必出另一种 */
 function queueSheepAction(type){
   if(actionQueue.length>=3)return;
+  /* 双击惊喜：第一次随机，之后烟花 ↔ 随机换装交替，绝不连出同一种 */
+  if(type==='surprise'){
+    type=lastSurprise?(lastSurprise==='surpriseFw'?'surpriseDress':'surpriseFw')
+                     :(Math.random()<0.5?'surpriseFw':'surpriseDress');
+    lastSurprise=type;
+  }
   actionQueue.push(type);
 }
 function sheepBubble(text,ms){
@@ -814,11 +822,40 @@ function startSheepAction(type,now){
     var bagEl=document.getElementById('sheepBag');
     if(bagEl)bagEl.setAttribute('opacity','0');
     flyingBag={x:L.cx-L.sheepS*0.225,y:L.baseY-L.sheepS*0.27,t0:now,exploded:false};
+  }else if(type==='surpriseFw'){
+    /* 头顶上方连炸 5~7 发红金烟花，大羊抬头看（抬头幅度见 lookUpAmount） */
+    var n=5+((Math.random()*3)|0);
+    currentAction.bursts=[];
+    for(var bi=0;bi<n;bi++)currentAction.bursts.push({
+      at:180+bi*rand(360,460),
+      x:clamp(L.cx+rand(-0.34,0.34)*W,W*0.10,W*0.90),
+      y:rand(H*0.13,Math.max(H*0.16,L.baseY-L.sheepS*1.02)),
+      fired:false});
+  }else if(type==='surpriseDress'){
+    /* “嘭”地随机换装：一圈金光点缀，瞬间换一套新造型（与换装面板、贺卡同步） */
+    randomizeDress();
+    flashes.push({x:L.cx,y:L.baseY-L.sheepS*0.52,age:0,life:0.45,
+      r:clamp(L.sheepS*0.52,80,190)});
+    goldSplash(L.cx,L.baseY-L.sheepS*0.52,46);
+    sheepBubble('咩！新造型～',1300);
+    if(!REDUCED)sheepHop(16);
   }
 }
 function updateSheepActions(now){
   if(!currentAction&&actionQueue.length&&scatterStart<0)
     startSheepAction(actionQueue.shift(),now);
+  if(currentAction){
+    var elapsed=now-currentAction.start;
+    if(currentAction.type==='surpriseFw'&&currentAction.bursts){
+      currentAction.bursts.forEach(function(b){
+        if(!b.fired&&elapsed>=b.at){b.fired=true;fireworkBurst(b.x,b.y,true)}
+      });
+      /* 炸完低头后眨一下眼收尾 */
+      if(elapsed>ACTION_DUR.surpriseFw-260&&!currentAction.fired.blink){
+        currentAction.fired.blink=true;blinkStart=now;
+      }
+    }
+  }
   if(currentAction&&now-currentAction.start>ACTION_DUR[currentAction.type]){
     if(currentAction.type==='bag'){
       var bagEl=document.getElementById('sheepBag');
@@ -935,6 +972,7 @@ function updateSheep(now){
     if(bt>=1)blinkStart=-1;else eyeSY=1-Math.sin(bt*Math.PI)*0.92;
   }
   if(act&&act.type==='pat')eyeSY=Math.min(eyeSY,0.12+0.88*Math.abs(ap-0.5)*2);
+  if(act&&act.type==='surpriseDress')eyeSY=Math.min(eyeSY,0.3+0.7*Math.abs(ap-0.5)*2);
   if(act&&act.type==='feed'&&ap>0.42&&ap<0.8)eyeSY=Math.min(eyeSY,0.25);
   var eyeLift=-8*look;
   setPart('sheepEyeL','translate(0 '+eyeLift+') translate(162 178) scale(1 '+eyeSY+') translate(-162 -178)');
@@ -982,6 +1020,10 @@ function updateSheep(now){
     headDY=Math.sin(ap*Math.PI)*-5;
   }
   if(act&&act.type==='bow')headDY=Math.abs(Math.sin(ap*Math.PI*3.2))*9;
+  if(act&&act.type==='surpriseDress'){ /* 换完新装开心地小晃 */
+    headAng+=Math.sin(ap*Math.PI*4)*6*Math.sin(ap*Math.PI);
+    headDY+=Math.sin(ap*Math.PI*4)*2.5*Math.sin(ap*Math.PI);
+  }
   if(act&&act.type==='feed'&&ap>0.34&&ap<0.8)headDY=Math.sin((ap-0.34)/0.46*Math.PI*4)*2.4;
   headDY-=17*look;
   headAng-=4.5*look;
@@ -1083,6 +1125,13 @@ function scatterAmount(now){
   scatterStart=-1;fuSparks=[];return 0;
 }
 function lookUpAmount(now){
+  /* 双击惊喜·放烟花：抬头看完整轮，炸完低头 */
+  if(currentAction&&currentAction.type==='surpriseFw'){
+    var fe=now-currentAction.start,fdur=ACTION_DUR.surpriseFw;
+    if(fe<420)return easeInOut(clamp(fe/420,0,1));
+    if(fe<fdur-650)return 1;
+    return 1-easeInOut(clamp((fe-(fdur-650))/650,0,1));
+  }
   if(scatterStart<0)return 0;
   var e=(now-scatterStart)/1000;
   if(e<SC_LAUNCH-0.15)return 0;
@@ -1596,6 +1645,10 @@ function sampleTextPoints(text,size,step){
 }
 function triggerScatter(){
   if(scatterStart>=0||!introDone)return;
+  /* 双击惊喜播完再进彩蛋，避免换装/抬头看烟花与满屏小羊打架 */
+  if(currentAction&&(currentAction.type==='surpriseFw'||currentAction.type==='surpriseDress')){
+    setTimeout(triggerScatter,500);return;
+  }
   scatterExploded=false;scatterBlinked=false;
   var fuPts=sampleTextPoints('福',240,4);
   /* 满屏网格：迷你卡通小羊与福字粒子交错，停留约 4 秒再聚拢 */
@@ -1702,9 +1755,10 @@ function miniExplode(x,y){
       size:rand(1,1.9),dim:0.5});
   }
 }
-/* 真烟花绽放：双层火花 + 闪光 + 下垂拖尾（彩蛋齐炸用） */
-function fireworkBurst(x,y){
-  var pair=pick(FW_COLORS),pair2=pick(FW_COLORS);
+/* 真烟花绽放：双层火花 + 闪光 + 下垂拖尾（彩蛋齐炸用；redGold 时只用红金） */
+function fireworkBurst(x,y,redGold){
+  var RG=[['#ffd76a','#fff3c4'],['#ff5a3c','#ffd76a'],['#ffb35c','#ff5a3c'],['#e63b2e','#ffdf8e']];
+  var pair=pick(redGold?RG:FW_COLORS),pair2=pick(redGold?RG:FW_COLORS);
   var n=isMobile?62:88,i,a,sp;
   for(i=0;i<n;i++){
     a=rand(0,Math.PI*2);sp=rand(1.6,5.9)*clamp(Math.min(W,H)/430,0.8,1.2);
@@ -1995,11 +2049,26 @@ function showChrome(){
   document.getElementById('btnPhoto').classList.add('show');
   document.getElementById('btnWish').classList.add('show');
 }
+var surpriseHintShown=false;
 function finishIntro(){
   if(introDone)return;
   introDone=true;
   showChrome();dockEl.classList.add('show');
   skipHint.style.opacity=0;
+  /* 首次进入轻提示一次：等小羊没在传话/做动作时冒气泡 2 秒 */
+  if(!surpriseHintShown){
+    var tryHint=function(){
+      if(surpriseHintShown)return;
+      var bubble=document.getElementById('sheepBubble');
+      if((typeof talkTimer!=='undefined'&&talkTimer)||currentAction||
+         bubble.classList.contains('show')||scatterStart>=0){
+        setTimeout(tryHint,700);return;
+      }
+      surpriseHintShown=true;
+      sheepBubble('双击我试试',2000);
+    };
+    setTimeout(tryHint,900);
+  }
 }
 function introStep(now){
   if(introDone)return;
@@ -2127,12 +2196,14 @@ function pointerUp(e){
   var inTree=x>L.cx-L.sheepS*0.44&&x<L.cx+L.sheepS*0.44&&y>L.goatTop-16&&y<L.baseY+26;
   if(inTree){
     if(now-lastTreeTap<420){
+      /* 双击惊喜：取消待发的单击动作，烟花与随机换装交替出现（彩蛋只走面板入口） */
       lastTreeTap=0;
       clearTimeout(pendingSheepTap);pendingSheepTap=null;
-      triggerScatter();return;
+      goldSplash(x,y,26);
+      queueSheepAction('surprise');return;
     }
     lastTreeTap=now;
-    /* 按部位分动作：福袋/福牌 > 嘴边 > 头 > 身子；等一等看是不是双击彩蛋 */
+    /* 按部位分动作：福袋/福牌 > 嘴边 > 头 > 身子；等一等看是不是双击惊喜 */
     var nx=(x-(L.cx-L.sheepS/2))/L.sheepS,ny=(y-(L.baseY+18-L.sheepS))/L.sheepS;
     var zone='bow';
     if(Math.hypot(nx-0.275,ny-0.72)<0.13||Math.hypot(nx-0.5,ny-0.735)<0.095)zone='bag';
@@ -2238,7 +2309,7 @@ document.getElementById('btnClearPhotos').addEventListener('click',function(){
   photos.forEach(function(p){if(p.url)URL.revokeObjectURL(p.url)});
   photos=[];focusIdx=-1;focusT=0;focusDir=0;photoHits=[];
   document.getElementById('photoLabel').textContent='照片';
-  hintEl.innerHTML='点头摸摸 · 点嘴喂元宝 · 点身子拜年 · 点福袋抛福袋<br>双击小羊有彩蛋 · 点画面放烟花';
+  hintEl.innerHTML='点头摸摸 · 点嘴喂元宝 · 点身子拜年 · 点福袋抛福袋<br>双击小羊有惊喜 · 点画面放烟花';
   closeSheet();
 });
 
@@ -2711,6 +2782,23 @@ function applyDress(){
   setDisplay('dressHandIngot',dressState.hand==='ingot');
   setDisplay('dressHandCracker',dressState.hand==='cracker');
 }
+function syncDressPanel(){
+  document.querySelectorAll('[data-dress]').forEach(function(b){
+    b.classList.toggle('on',dressState[b.getAttribute('data-dress')]===b.getAttribute('data-val'));
+  });
+}
+/* 双击随机换装：围巾/头饰/手持三类各随机抽一项，且都与当前不同，保证一眼看出换了 */
+function randomizeDress(){
+  var opts={scarf:['red','gold','pink'],
+            head:['tiger','lantern','fu','none'],
+            hand:['lantern','ingot','cracker','none']};
+  ['scarf','head','hand'].forEach(function(k){
+    var pool=opts[k].filter(function(v){return v!==dressState[k]});
+    dressState[k]=pick(pool.length?pool:opts[k]);
+  });
+  applyDress();
+  syncDressPanel();
+}
 document.querySelectorAll('[data-dress]').forEach(function(b){
   b.addEventListener('click',function(){
     var type=b.getAttribute('data-dress');
@@ -2805,7 +2893,7 @@ document.getElementById('btnEnvMake').addEventListener('click',function(){
   var sign=document.getElementById('envWriteSign').value.trim();
   if(!msg){document.getElementById('envWriteMsg').focus();return}
   var param='#m='+envEncode({t:msg,s:sign});
-  var base=location.href.split('#')[0].split('?')[0];
+  var base='https://huacao416-source.github.io/newyear/'; /* 正式网址，信封链接统一指向这里 */
   document.getElementById('envCodeOut').value=base+param;
   document.getElementById('envParamOut').textContent=
     '备用参数：'+param+'（地址不对时，手动接在页面链接末尾）';
